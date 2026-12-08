@@ -59,6 +59,9 @@ NEW_GMMLIB_VERSION="intel-gmmlib-22.10.2"
 OLD_MEDIA_DRIVER_VERSION="intel-media-25.2.6"
 OLD_GMMLIB_VERSION="intel-gmmlib-22.7.2"
 
+# Node heap cap (MB) for upstream's web UI build stage; see Step 3b.
+NODE_MAX_OLD_SPACE_MB="4096"
+
 # (A QSV runtime pin used to be patched here too. It was removed on 2026-09-22
 # because it caused an oneVPL/iHD ABI mismatch and never solved a real
 # problem; see the README. Do not re-add it.)
@@ -152,6 +155,42 @@ elif grep -qF "MEDIA_DRIVER_VERSION=\"${OLD_MEDIA_DRIVER_VERSION}\"" "$MEDIA_DRI
 else
   echo "WARNING: neither the old (${OLD_MEDIA_DRIVER_VERSION}) nor new (${NEW_MEDIA_DRIVER_VERSION}) iHD version string found in $MEDIA_DRIVER_SCRIPT -- skipping the bump. Upstream may have moved on; check manually." >&2
 fi
+
+# ---------------------------------------------------------------------------
+# Step 3b: give the web UI build more Node heap
+#
+# `npm run build` (tsc && vite build) in upstream's web-build stage runs with
+# Node's default heap cap (~2 GB there) while BuildKit compiles the media
+# driver and other stages in parallel. It sits close to that cap and ran out
+# of memory on the v0.18.4 build (exit 134, "JavaScript heap out of memory")
+# although the web sources were identical to v0.18.3, which built fine.
+# This raises the cap for that stage only; it changes nothing in the image.
+# Skipped with a warning if upstream restructures the stage or sets it itself.
+# ---------------------------------------------------------------------------
+DOCKERFILE="$WORKDIR/docker/main/Dockerfile"
+"$PY" - "$DOCKERFILE" "$NODE_MAX_OLD_SPACE_MB" <<'PYEOF'
+import re, sys
+
+path, mb = sys.argv[1:3]
+s = open(path, encoding="utf-8", newline="").read()
+
+m = re.search(r"^FROM [^\r\n]* AS web-build(?P<nl>\r?\n)", s, re.M)
+if not m:
+    print("WARNING: no 'AS web-build' stage in docker/main/Dockerfile -- Node heap patch skipped. "
+          "Upstream may have restructured the web build; check manually.", file=sys.stderr)
+    sys.exit(0)
+
+end = re.search(r"^FROM ", s[m.end():], re.M)
+stage = s[m.end(): m.end() + end.start()] if end else s[m.end():]
+if "NODE_OPTIONS" in stage or "max-old-space-size" in stage:
+    print("web-build stage already sets NODE_OPTIONS -- nothing to patch")
+    sys.exit(0)
+
+line = f"ENV NODE_OPTIONS=--max-old-space-size={mb}{m.group('nl')}"
+s = s[: m.end()] + line + s[m.end():]
+open(path, "w", encoding="utf-8", newline="").write(s)
+print(f"web-build Node heap patch applied (--max-old-space-size={mb})")
+PYEOF
 
 if [[ "$PATCH_ONLY" -eq 1 ]]; then
   log "Patches applied to $WORKDIR (--patch-only: not building)"
