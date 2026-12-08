@@ -12,6 +12,7 @@ Applied to upstream's `docker/main/` files at build time by [`scripts/build.sh`]
 
 1. **NPU driver** (`install_deps.sh`): upstream ships three `.deb` downloads (currently driver v1.19.0). The build replaces them with the single release tarball of a newer driver (currently `v1.38.0`), and points the Level Zero loader line at the paired `libze1` package.
 2. **iHD media driver and `gmmlib`** (`build_intel_media_driver.sh`): bumped to current quarterly releases, compiled from source (not an apt pin).
+3. **Web UI build memory** (`docker/main/Dockerfile`): sets `NODE_OPTIONS=--max-old-space-size=4096` in the `web-build` stage. Upstream's `vite build` runs close to Node's default heap cap and ran out of memory on the v0.18.4 build; this only raises the cap and changes nothing in the image. Skipped with a warning if upstream restructures that stage.
 
 The NPU change follows the approach of Kellen Renshaw's upstream PR [#24007](https://github.com/blakeblackshear/frigate/pull/24007) (see `ATTRIBUTION.md`), applied directly to upstream with this repo's newer driver version.
 
